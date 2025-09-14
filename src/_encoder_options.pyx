@@ -67,6 +67,9 @@ cdef class Options:
         * **Iterable[type]:** Classes that should be encoded to objects. Must be iterable over their keys, and implement ``__getitem__``.
         * **False:** There are no objects. Any object will be encoded as list of keys as in list(obj).
         * **None:** Use default: ``[collections.abc.Mapping]``.
+    multiline_strings : bool|None
+        * **bool**: If ``True``, then multiline strings are EPL-compatible.
+        * **None**: Use default: ``False``.
     '''
     cdef readonly unicode quotationmark
     '''The creation argument ``quotationmark``.
@@ -79,12 +82,16 @@ cdef class Options:
     '''The creation argument ``mappingtypes``.
     ``()`` if ``False`` was specified.
     '''
+    cdef readonly bint multiline_strings
+    '''The creation argument ``multiline_strings``.
+    '''
 
     def __reduce__(self):
         cdef object args = tuple(filter(bool, (
             _options_reduce_arg('quotationmark', self.quotationmark, DEFAULT_QUOTATIONMARK),
             _options_reduce_arg('tojson', self.tojson, None),
             _options_reduce_arg('mappingtypes', self.mappingtypes, DEFAULT_MAPPINGTYPES),
+            _options_reduce_arg('multiline_strings', self.multiline_strings, False),
         )))
         return (_UnpickleOptions if args else Options), args
 
@@ -108,7 +115,8 @@ cdef class Options:
                   quotationmark=None,
                   tojson=None, posinfinity=None, neginfinity=None, nan=None,
                   decimalformat=None, intformat=None,
-                  mappingtypes=None):
+                  mappingtypes=None,
+                  multiline_strings=None):
         cdef object cls
         cdef object ex
 
@@ -118,9 +126,12 @@ cdef class Options:
             tojson = DEFAULT_TOJSON
         if mappingtypes is None:
             mappingtypes = DEFAULT_MAPPINGTYPES
+        if multiline_strings is None:
+            multiline_strings = False
 
         self.quotationmark = _options_ascii(quotationmark)
         self.tojson = _options_ascii(tojson, False)
+        self.multiline_strings = bool(multiline_strings)
 
         if self.quotationmark is None or PyUnicode_GET_LENGTH(self.quotationmark) != 1:
             raise TypeError('quotationmark must be one ASCII character.')
@@ -166,5 +177,6 @@ cdef object _to_options(Options arg, dict kw):
     PyDict_SetDefault(kw, 'quotationmark', (<Options> arg).quotationmark)
     PyDict_SetDefault(kw, 'tojson', (<Options> arg).tojson)
     PyDict_SetDefault(kw, 'mappingtypes', (<Options> arg).mappingtypes)
+    PyDict_SetDefault(kw, 'multiline_strings', (<Options> arg).multiline_strings)
 
     return Options(**kw)

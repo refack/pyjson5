@@ -116,4 +116,16 @@ if __name__ == "__main__":
         reset,
         sep="",
     )
+
+    # Custom test
+    custom_test_path = str(Path(__file__).absolute().parent / "custom_test.py")
+    p = Popen((executable, custom_test_path))
+    outcome = p.wait(5)
+    if outcome == 0:
+        print(f"{code_good} Custom test passed!{reset}")
+    else:
+        print(f"{code_bad} Custom test failed!{reset}")
+        bad += 1
+
+
     raise SystemExit(2 if is_severe else 0 if is_good else 1)

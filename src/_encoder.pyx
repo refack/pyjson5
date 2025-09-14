@@ -1,84 +1,105 @@
-cdef int _encode_unicode_impl(WriterRef writer, UCSString data, Py_ssize_t length) except -1:
+cdef int _encode_unicode_impl(WriterRef writer, UCSString data, Py_ssize_t length, int kind) except -1:
     cdef char buf[32]
     cdef uint32_t c
-    cdef uint32_t s1, s2
     cdef const char *escaped_string
     cdef Py_ssize_t escaped_length
     cdef size_t unescaped_length, index
     cdef Py_ssize_t sublength
+    cdef char[6] u000A = [b'\\', b'u', b'0', b'0', b'0', b'A']
 
     if length > 0:
         writer.reserve(writer, 2 + length)
         writer.append_c(writer, <char> PyUnicode_1BYTE_DATA((<Options> writer.options).quotationmark)[0])
-        while True:
-            if UCSString is UCS1String:
-                sublength = length
-            else:
-                sublength = min(length, <Py_ssize_t> sizeof(buf))
-
-            unescaped_length = ESCAPE_DCT.find_unescaped_range(data, sublength)
-            if unescaped_length > 0:
-                if UCSString is UCS1String:
-                    writer.append_s(writer, <const char*> data, unescaped_length)
+        if (<Options> writer.options).multiline_strings:
+            while length > 0:
+                c = data[0]
+                if c == 0x0A:
+                    writer.append_s(writer, b'\\n', 2)
+                    writer.append_s(writer, u000A, 6)
                 else:
-                    for index in range(unescaped_length):
-                        buf[index] = <const char> data[index]
-                    writer.append_s(writer, buf, unescaped_length)
+                    _encode_unicode_impl_char(writer, c, kind)
+                data += 1
+                length -= 1
+        else:
+            while True:
+                if kind == PyUnicode_1BYTE_KIND:
+                    sublength = length
+                else:
+                    sublength = min(length, <Py_ssize_t> sizeof(buf))
 
-                data += unescaped_length
-                length -= unescaped_length
+                unescaped_length = ESCAPE_DCT.find_unescaped_range(data, sublength)
+                if unescaped_length > 0:
+                    if kind == PyUnicode_1BYTE_KIND:
+                        writer.append_s(writer, <const char*> data, unescaped_length)
+                    else:
+                        for index in range(unescaped_length):
+                            buf[index] = <const char> data[index]
+                        writer.append_s(writer, buf, unescaped_length)
+
+                    data += unescaped_length
+                    length -= unescaped_length
+                    if length <= 0:
+                        break
+
+                    if kind != PyUnicode_1BYTE_KIND:
+                        continue
+
+                _encode_unicode_impl_char(writer, data[0], kind)
+
+                data += 1
+                length -= 1
                 if length <= 0:
                     break
-
-                if UCSString is not UCS1String:
-                    continue
-
-            c = data[0]
-            if (UCSString is UCS1String) or (c < 0x100):
-                escaped_length = ESCAPE_DCT.items[c][0]
-                escaped_string = &ESCAPE_DCT.items[c][1]
-                writer.append_s(writer, escaped_string, escaped_length)
-            elif (UCSString is UCS2String) or (c <= 0xffff):
-                buf[0] = b'\\';
-                buf[1] = b'u';
-                buf[2] = HEX[(c >> (4*3)) & 0xf];
-                buf[3] = HEX[(c >> (4*2)) & 0xf];
-                buf[4] = HEX[(c >> (4*1)) & 0xf];
-                buf[5] = HEX[(c >> (4*0)) & 0xf];
-                buf[6] = 0;
-
-                writer.append_s(writer, buf, 6);
-            else:
-                # surrogate pair
-                c -= 0x10000
-                s1 = 0xd800 | ((c >> 10) & 0x3ff)
-                s2 = 0xdc00 | (c & 0x3ff)
-
-                buf[0x0] = b'\\';
-                buf[0x1] = b'u';
-                buf[0x2] = HEX[(s1 >> (4*3)) & 0xf];
-                buf[0x3] = HEX[(s1 >> (4*2)) & 0xf];
-                buf[0x4] = HEX[(s1 >> (4*1)) & 0xf];
-                buf[0x5] = HEX[(s1 >> (4*0)) & 0xf];
-
-                buf[0x6] = b'\\';
-                buf[0x7] = b'u';
-                buf[0x8] = HEX[(s2 >> (4*3)) & 0xf];
-                buf[0x9] = HEX[(s2 >> (4*2)) & 0xf];
-                buf[0xa] = HEX[(s2 >> (4*1)) & 0xf];
-                buf[0xb] = HEX[(s2 >> (4*0)) & 0xf];
-
-                buf[0xc] = 0;
-
-                writer.append_s(writer, buf, 12);
-
-            data += 1
-            length -= 1
-            if length <= 0:
-                break
         writer.append_c(writer, <char> PyUnicode_1BYTE_DATA((<Options> writer.options).quotationmark)[0])
     else:
         writer.append_s(writer, b'""', 2)
+
+    return True
+
+
+cdef int _encode_unicode_impl_char(WriterRef writer, uint32_t c, int kind) except -1:
+    cdef char buf[32]
+    cdef uint32_t s1, s2
+    cdef const char *escaped_string
+    cdef Py_ssize_t escaped_length
+
+    if kind == PyUnicode_1BYTE_KIND or (c < 0x100):
+        escaped_length = ESCAPE_DCT.items[c][0]
+        escaped_string = &ESCAPE_DCT.items[c][1]
+        writer.append_s(writer, escaped_string, escaped_length)
+    elif kind == PyUnicode_2BYTE_KIND or (c <= 0xffff):
+        buf[0] = b'\\';
+        buf[1] = b'u';
+        buf[2] = HEX[(c >> (4*3)) & 0xf];
+        buf[3] = HEX[(c >> (4*2)) & 0xf];
+        buf[4] = HEX[(c >> (4*1)) & 0xf];
+        buf[5] = HEX[(c >> (4*0)) & 0xf];
+        buf[6] = 0;
+
+        writer.append_s(writer, buf, 6);
+    else:
+        # surrogate pair
+        c -= 0x10000
+        s1 = 0xd800 | ((c >> 10) & 0x3ff)
+        s2 = 0xdc00 | (c & 0x3ff)
+
+        buf[0x0] = b'\\';
+        buf[0x1] = b'u';
+        buf[0x2] = HEX[(s1 >> (4*3)) & 0xf];
+        buf[0x3] = HEX[(s1 >> (4*2)) & 0xf];
+        buf[0x4] = HEX[(s1 >> (4*1)) & 0xf];
+        buf[0x5] = HEX[(s1 >> (4*0)) & 0xf];
+
+        buf[0x6] = b'\\';
+        buf[0x7] = b'u';
+        buf[0x8] = HEX[(s2 >> (4*3)) & 0xf];
+        buf[0x9] = HEX[(s2 >> (4*2)) & 0xf];
+        buf[0xa] = HEX[(s2 >> (4*1)) & 0xf];
+        buf[0xb] = HEX[(s2 >> (4*0)) & 0xf];
+
+        buf[0xc] = 0;
+
+        writer.append_s(writer, buf, 12);
 
     return True
 
@@ -93,11 +114,11 @@ cdef int _encode_unicode(WriterRef writer, object data) except -1:
     kind = PyUnicode_KIND(data)
 
     if kind == PyUnicode_1BYTE_KIND:
-        _encode_unicode_impl(writer, PyUnicode_1BYTE_DATA(data), length)
+        _encode_unicode_impl(writer, PyUnicode_1BYTE_DATA(data), length, kind)
     elif kind == PyUnicode_2BYTE_KIND:
-        _encode_unicode_impl(writer, PyUnicode_2BYTE_DATA(data), length)
+        _encode_unicode_impl(writer, PyUnicode_2BYTE_DATA(data), length, kind)
     elif kind == PyUnicode_4BYTE_KIND:
-        _encode_unicode_impl(writer, PyUnicode_4BYTE_DATA(data), length)
+        _encode_unicode_impl(writer, PyUnicode_4BYTE_DATA(data), length, kind)
     else:
         pass  # impossible
 
